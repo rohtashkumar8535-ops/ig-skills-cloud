@@ -52,12 +52,13 @@ jobs:
       - name: Run Selected Instagram Skill on Cloud
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: "gemini-3.5-flash-lite"
           GEMINI_CLI_TRUST_WORKSPACE: "true"
           SKILL_NAME: ${{ github.event.inputs.skill || 'ig-reel' }}
           TOPIC_TEXT: ${{ github.event.inputs.topic || 'Trending free AI tools & online earning tips in Hindi/Hinglish' }}
         run: |
           PROMPT="Use the ${SKILL_NAME} skill located in .gemini/skills/${SKILL_NAME} (read its SKILL.md and run any bundled python scoring scripts). Topic: ${TOPIC_TEXT}. Write output in natural Hinglish ready for Instagram."
-          gemini -m gemini-2.5-flash --skip-trust --approval-mode=yolo -p "$PROMPT" > outputs/latest_output.md
+          gemini -m gemini-3.5-flash-lite --skip-trust --approval-mode=yolo -p "$PROMPT" > outputs/latest_output.md
           cat outputs/latest_output.md >> $GITHUB_STEP_SUMMARY
 
       - name: Save Output in Repo
