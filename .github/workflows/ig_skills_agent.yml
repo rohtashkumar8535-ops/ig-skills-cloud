@@ -34,13 +34,10 @@ jobs:
       - name: Checkout repo
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
-        uses: actions/setup-node@v4
+      - name: Setup Python
+        uses: actions/setup-python@v5
         with:
-          node-version: "20"
-
-      - name: Install Gemini CLI
-        run: npm install -g @google/gemini-cli
+          python-version: "3.11"
 
       - name: Download 13 Readymade Instagram Skills from GitHub
         run: |
@@ -52,14 +49,49 @@ jobs:
       - name: Run Selected Instagram Skill on Cloud
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: "gemini-3.5-flash-lite"
-          GEMINI_CLI_TRUST_WORKSPACE: "true"
           SKILL_NAME: ${{ github.event.inputs.skill || 'ig-reel' }}
           TOPIC_TEXT: ${{ github.event.inputs.topic || 'Trending free AI tools & online earning tips in Hindi/Hinglish' }}
         run: |
-          PROMPT="Use the ${SKILL_NAME} skill located in .gemini/skills/${SKILL_NAME} (read its SKILL.md and run any bundled python scoring scripts). Topic: ${TOPIC_TEXT}. Write output in natural Hinglish ready for Instagram."
-          gemini -m gemini-3.5-flash-lite --skip-trust --approval-mode=yolo -p "$PROMPT" > outputs/latest_output.md
-          cat outputs/latest_output.md >> $GITHUB_STEP_SUMMARY
+          python3 - << 'EOF'
+          import os, json, glob, urllib.request
+
+          api_key = os.environ["GEMINI_API_KEY"]
+          skill = os.environ["SKILL_NAME"]
+          topic = os.environ["TOPIC_TEXT"]
+
+          skill_dir = f".gemini/skills/{skill}"
+          skill_md = open(f"{skill_dir}/SKILL.md", encoding="utf-8").read()
+          voice_md = open(os.path.expanduser("~/.claude/instagram/voice.md"), encoding="utf-8").read()
+
+          extra_refs = ""
+          for path in sorted(glob.glob(f"{skill_dir}/**/*", recursive=True)):
+              if os.path.isfile(path) and not path.endswith("SKILL.md") and path.endswith((".md", ".txt", ".py")):
+                  extra_refs += f"\n\n--- FILE: {path} ---\n" + open(path, encoding="utf-8").read()[:6000]
+
+          prompt = (
+              f"Follow this exact Instagram Agent Skill ({skill}) and its voice guidelines.\n\n"
+              f"=== SKILL.md ===\n{skill_md}\n\n"
+              f"=== voice.md ===\n{voice_md}\n"
+              f"{extra_refs}\n\n"
+              f"=== USER TASK ===\n"
+              f"Topic: {topic}\n"
+              f"Write the complete, ready-to-post output in natural Hinglish for Instagram."
+          )
+
+          url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={api_key}"
+          body = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
+          req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+
+          with urllib.request.urlopen(req, timeout=90) as resp:
+              data = json.loads(resp.read().decode("utf-8"))
+
+          text = data["candidates"][0]["content"]["parts"][0]["text"]
+          with open("outputs/latest_output.md", "w", encoding="utf-8") as f:
+              f.write(text)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as s:
+              s.write(text)
+          print("Skill output generated successfully!")
+          EOF
 
       - name: Save Output in Repo
         run: |
