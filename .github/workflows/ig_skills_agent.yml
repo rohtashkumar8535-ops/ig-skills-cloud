@@ -40,21 +40,23 @@ jobs:
           cp -r /tmp/instagram-agent-skill/skills/ig-* .gemini/skills/
           cp /tmp/instagram-agent-skill/templates/voice.md ~/.claude/instagram/voice.md
 
-      - name: Research, Script, Render Video & Send to Telegram
+      - name: Research, Script, 3D AI Video & Send to Telegram
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          AGNES_API_KEY: ${{ secrets.AGNES_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TOPIC_INPUT: ${{ github.event.inputs.topic || 'auto' }}
         run: |
           python3 - << 'EOF'
-          import os, re, json, asyncio, textwrap, subprocess, urllib.request, urllib.parse
+          import os, re, json, time, asyncio, textwrap, subprocess, urllib.request
           import xml.etree.ElementTree as ET
           from datetime import datetime, timezone, timedelta
           import edge_tts
           from PIL import Image, ImageDraw, ImageFont
 
-          api_key = os.environ["GEMINI_API_KEY"]
+          gemini_key = os.environ["GEMINI_API_KEY"]
+          agnes_key = os.environ.get("AGNES_API_KEY", "").strip()
           topic_input = os.environ.get("TOPIC_INPUT", "auto").strip()
           tg_token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
           tg_chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
@@ -101,29 +103,28 @@ jobs:
           {{
             "topic": "Chosen viral topic",
             "hook_score": "e.g. 92 STRONG",
-            "best_upload_time_ist": "Best IST time slot today + short 1-line reason (e.g. 7:30 PM IST - college & office crowd active)",
+            "best_upload_time_ist": "Best IST time slot today + short 1-line reason",
             "audio_suggestion": "What type of Instagram trending audio to add at 5-10% volume under voiceover",
             "beats": [
               {{
-                "spoken": "Natural Hinglish spoken line (1-2 short punchy sentences)",
+                "spoken": "Natural Hinglish spoken line (2 punchy sentences, ~5-7 seconds spoken)",
                 "on_screen": "Short 3-6 word bold text for video",
-                "image_prompt": "Vertical 9:16 dark moody cinematic illustration, no text, related to this beat"
+                "video_prompt": "3D Pixar style cinematic animation, smooth camera push-in, glowing futuristic lighting, no text, dynamic motion related to this beat"
               }}
             ],
             "caption": "Ready-to-post Instagram caption in natural Hinglish with strong hook before ...more, CTA, and max 5 niche hashtags at the end"
           }}
-          Create 5 to 6 beats total (around 30-45 seconds total).
+          Create 4 to 5 beats total (around 25-35 seconds total).
           """
 
-          url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={api_key}"
-          body = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
-          req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
-          data = json.loads(urllib.request.urlopen(req, timeout=90).read().decode("utf-8"))
-          raw_text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+          g_url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={gemini_key}"
+          g_body = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
+          g_req = urllib.request.Request(g_url, data=g_body, headers={"Content-Type": "application/json"})
+          g_data = json.loads(urllib.request.urlopen(g_req, timeout=90).read().decode("utf-8"))
+          raw_text = g_data["candidates"][0]["content"]["parts"][0]["text"].strip()
           raw_text = re.sub(r"^```(?:json)?|```$", "", raw_text, flags=re.MULTILINE).strip()
           reel = json.loads(raw_text)
 
-          # Save markdown summary
           summary_md = (
               f"# {reel['topic']}\n"
               f"**Hook:** {reel.get('hook_score','')}\n"
@@ -134,37 +135,56 @@ jobs:
           open("outputs/latest_output.md", "w", encoding="utf-8").write(summary_md)
           open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8").write(summary_md)
 
-          # 3. Generate voiceover + visuals + render each beat (9:16 1080x1920)
-          async def make_tts(text, out_mp3):
-              comm = edge_tts.Communicate(text, "hi-IN-MadhurNeural", rate="+8%")
-              await comm.save(out_mp3)
-
-          font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 58)
-          clip_paths = []
-
-          for i, beat in enumerate(reel["beats"]):
-              mp3_path = f"/tmp/reel_work/beat_{i}.mp3"
-              raw_img = f"/tmp/reel_work/raw_{i}.jpg"
-              frame_img = f"/tmp/reel_work/frame_{i}.png"
-              clip_mp4 = f"/tmp/reel_work/clip_{i}.mp4"
-
-              asyncio.run(make_tts(beat["spoken"], mp3_path))
-
-              img = None
+          # Helper: Generate 3D AI Video Clip via Agnes AI (agnes-video-2.5-flash)
+          def generate_agnes_clip(v_prompt, out_raw_mp4):
+              if not agnes_key:
+                  return False
               try:
-                  q = urllib.parse.quote(beat["image_prompt"])
-                  img_url = f"https://image.pollinations.ai/prompt/{q}?width=1080&height=1920&nologo=true"
-                  img_req = urllib.request.Request(img_url, headers={"User-Agent": "Mozilla/5.0"})
-                  with urllib.request.urlopen(img_req, timeout=35) as r:
-                      open(raw_img, "wb").write(r.read())
-                  img = Image.open(raw_img).convert("RGB").resize((1080, 1920))
-              except Exception:
-                  img = Image.new("RGB", (1080, 1920), (18, 22, 34))
+                  c_req = urllib.request.Request(
+                      "https://apihub.agnes-ai.com/v1/videos",
+                      data=json.dumps({
+                          "model": "agnes-video-2.5-flash",
+                          "prompt": v_prompt,
+                          "seconds": "6",
+                          "size": "720P",
+                          "aspect_ratio": "3:4"
+                      }).encode("utf-8"),
+                      headers={
+                          "Authorization": f"Bearer {agnes_key}",
+                          "Content-Type": "application/json"
+                      }
+                  )
+                  c_res = json.loads(urllib.request.urlopen(c_req, timeout=45).read().decode("utf-8"))
+                  vid_id = c_res.get("video_id") or c_res.get("id")
+                  if not vid_id:
+                      return False
 
-              draw = ImageDraw.Draw(img, "RGBA")
-              lines = textwrap.wrap(beat["on_screen"], width=20)
+                  # Poll up to 3.5 minutes per clip
+                  for _ in range(42):
+                      time.sleep(5)
+                      p_url = f"https://apihub.agnes-ai.com/agnesapi?video_id={vid_id}&model_name=agnes-video-2.5-flash"
+                      p_req = urllib.request.Request(p_url, headers={"Authorization": f"Bearer {agnes_key}"})
+                      p_res = json.loads(urllib.request.urlopen(p_req, timeout=30).read().decode("utf-8"))
+                      status = str(p_res.get("status", "")).lower()
+                      if status == "completed" and p_res.get("url"):
+                          dl_req = urllib.request.Request(p_res["url"], headers={"User-Agent": "Mozilla/5.0"})
+                          with urllib.request.urlopen(dl_req, timeout=60) as r:
+                              open(out_raw_mp4, "wb").write(r.read())
+                          return True
+                      if status == "failed":
+                          return False
+              except Exception as e:
+                  print("Agnes fallback triggered:", e)
+              return False
+
+          # Helper: Create transparent PNG text overlay card (1080x1920)
+          font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 58)
+          def make_text_overlay(text, out_png):
+              ov = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+              draw = ImageDraw.Draw(ov, "RGBA")
+              lines = textwrap.wrap(text, width=20)
               box_h = len(lines) * 76 + 60
-              y0 = 1220
+              y0 = 1240
               draw.rounded_rectangle([(70, y0), (1010, y0 + box_h)], radius=28, fill=(0, 0, 0, 185))
               y_txt = y0 + 30
               for line in lines:
@@ -172,13 +192,44 @@ jobs:
                   w = bbox[2] - bbox[0]
                   draw.text(((1080 - w) / 2, y_txt), line, font=font, fill=(255, 255, 255, 255))
                   y_txt += 76
-              img.save(frame_img)
+              ov.save(out_png)
 
-              subprocess.run([
-                  "ffmpeg", "-y", "-loop", "1", "-i", frame_img, "-i", mp3_path,
-                  "-c:v", "libx264", "-tune", "stillimage", "-pix_fmt", "yuv420p",
-                  "-c:a", "aac", "-b:a", "192k", "-shortest", clip_mp4
-              ], check=True)
+          async def make_tts(text, out_mp3):
+              comm = edge_tts.Communicate(text, "hi-IN-MadhurNeural", rate="+8%")
+              await comm.save(out_mp3)
+
+          clip_paths = []
+          for i, beat in enumerate(reel["beats"]):
+              mp3_path = f"/tmp/reel_work/beat_{i}.mp3"
+              raw_mp4 = f"/tmp/reel_work/raw_{i}.mp4"
+              ov_png = f"/tmp/reel_work/ov_{i}.png"
+              clip_mp4 = f"/tmp/reel_work/clip_{i}.mp4"
+
+              asyncio.run(make_tts(beat["spoken"], mp3_path))
+              make_text_overlay(beat["on_screen"], ov_png)
+
+              got_3d_video = generate_agnes_clip(beat["video_prompt"], raw_mp4)
+              if got_3d_video:
+                  # Loop/trim 3D AI video to match audio + scale/crop to 1080x1920 + overlay text
+                  subprocess.run([
+                      "ffmpeg", "-y", "-stream_loop", "-1", "-i", raw_mp4, "-i", ov_png, "-i", mp3_path,
+                      "-filter_complex",
+                      "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1[bg];[bg][1:v]overlay=0:0[v]",
+                      "-map", "[v]", "-map", "2:a",
+                      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", clip_mp4
+                  ], check=True)
+              else:
+                  # Smooth dark gradient fallback if Agnes queue is busy
+                  fb_img = f"/tmp/reel_work/fb_{i}.png"
+                  bg = Image.new("RGB", (1080, 1920), (16, 20, 36))
+                  bg.paste(Image.open(ov_png), (0, 0), Image.open(ov_png))
+                  bg.save(fb_img)
+                  subprocess.run([
+                      "ffmpeg", "-y", "-loop", "1", "-i", fb_img, "-i", mp3_path,
+                      "-c:v", "libx264", "-tune", "stillimage", "-pix_fmt", "yuv420p",
+                      "-c:a", "aac", "-b:a", "192k", "-shortest", clip_mp4
+                  ], check=True)
+
               clip_paths.append(clip_mp4)
 
           concat_txt = "/tmp/reel_work/concat.txt"
@@ -192,7 +243,7 @@ jobs:
               "-c", "copy", final_mp4
           ], check=True)
 
-          # 4. Send video + full daily plan to Telegram Bot
+          # 4. Send 3D AI Reel + Daily Plan to Telegram Bot
           if tg_token and tg_chat:
               subprocess.run([
                   "curl", "-sS", "-F", f"chat_id={tg_chat}",
@@ -213,7 +264,7 @@ jobs:
                   "-d", f"chat_id={tg_chat}",
                   "--data-urlencode", f"text={plan_msg}"
               ], check=True)
-              print("Video & daily plan sent to Telegram!")
+              print("3D Video & daily plan sent to Telegram!")
           else:
               print("Telegram secrets missing; skipped Telegram send.")
           EOF
@@ -223,6 +274,6 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add outputs/latest_output.md outputs/latest_reel.mp4
-          git commit -m "Auto generated Instagram Reel & Caption" || echo "No changes"
+          git commit -m "Auto generated 3D AI Instagram Reel & Caption" || echo "No changes"
           git push
           
