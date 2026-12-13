@@ -3,22 +3,10 @@ name: Instagram 13 Skills Cloud Agent
 on:
   workflow_dispatch:
     inputs:
-      skill:
-        description: "Kaunsi skill chalani hai"
-        required: true
-        default: "ig-reel"
-        type: choice
-        options:
-          - ig-reel
-          - ig-caption
-          - ig-plan
-          - ig-carousel
-          - ig-story
-          - ig-human
       topic:
-        description: "Reel ya post ka topic likho"
+        description: "Topic likho (ya 'auto' chhodo Google Trends research ke liye)"
         required: true
-        default: "Top 3 free AI tools for students in Hindi/Hinglish"
+        default: "auto"
         type: string
   schedule:
     # Roz subah 9:00 AM IST (3:30 AM UTC) auto-run
@@ -39,65 +27,202 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Install Video & TTS Tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+          pip install -q edge-tts pillow
+
       - name: Download 13 Readymade Instagram Skills from GitHub
         run: |
           git clone --depth 1 https://github.com/Jakeschincariol/instagram-agent-skill.git /tmp/instagram-agent-skill
-          mkdir -p .gemini/skills ~/.claude/instagram outputs
+          mkdir -p .gemini/skills ~/.claude/instagram outputs /tmp/reel_work
           cp -r /tmp/instagram-agent-skill/skills/ig-* .gemini/skills/
           cp /tmp/instagram-agent-skill/templates/voice.md ~/.claude/instagram/voice.md
 
-      - name: Run Selected Instagram Skill on Cloud
+      - name: Research, Script, Render Video & Send to Telegram
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          SKILL_NAME: ${{ github.event.inputs.skill || 'ig-reel' }}
-          TOPIC_TEXT: ${{ github.event.inputs.topic || 'Trending free AI tools & online earning tips in Hindi/Hinglish' }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TOPIC_INPUT: ${{ github.event.inputs.topic || 'auto' }}
         run: |
           python3 - << 'EOF'
-          import os, json, glob, urllib.request
+          import os, re, json, asyncio, textwrap, subprocess, urllib.request, urllib.parse
+          import xml.etree.ElementTree as ET
+          from datetime import datetime, timezone, timedelta
+          import edge_tts
+          from PIL import Image, ImageDraw, ImageFont
 
           api_key = os.environ["GEMINI_API_KEY"]
-          skill = os.environ["SKILL_NAME"]
-          topic = os.environ["TOPIC_TEXT"]
+          topic_input = os.environ.get("TOPIC_INPUT", "auto").strip()
+          tg_token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+          tg_chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 
-          skill_dir = f".gemini/skills/{skill}"
-          skill_md = open(f"{skill_dir}/SKILL.md", encoding="utf-8").read()
+          ist_now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+          today_str = ist_now.strftime("%A, %d %b %Y")
+
+          # 1. Auto-research from Google Trends India if topic == auto
+          if topic_input.lower() in ("auto", ""):
+              try:
+                  rss_req = urllib.request.Request(
+                      "https://trends.google.com/trending/rss?geo=IN",
+                      headers={"User-Agent": "Mozilla/5.0"}
+                  )
+                  rss_xml = urllib.request.urlopen(rss_req, timeout=20).read()
+                  root = ET.fromstring(rss_xml)
+                  trends = [el.text for el in root.findall(".//item/title")[:8] if el.text]
+                  topic_context = "Pick the best viral Instagram Reel topic for Indian youth/tech/earning niche from today's Google Trends India: " + ", ".join(trends)
+              except Exception:
+                  topic_context = "Trending free AI tools, student hacks, or online productivity tips in India"
+          else:
+              topic_context = topic_input
+
+          # 2. Load ig-reel, ig-caption & ig-plan SKILL.md
+          reel_skill = open(".gemini/skills/ig-reel/SKILL.md", encoding="utf-8").read()
+          caption_skill = open(".gemini/skills/ig-caption/SKILL.md", encoding="utf-8").read()
+          plan_skill = open(".gemini/skills/ig-plan/SKILL.md", encoding="utf-8").read()
           voice_md = open(os.path.expanduser("~/.claude/instagram/voice.md"), encoding="utf-8").read()
 
-          extra_refs = ""
-          for path in sorted(glob.glob(f"{skill_dir}/**/*", recursive=True)):
-              if os.path.isfile(path) and not path.endswith("SKILL.md") and path.endswith((".md", ".txt", ".py")):
-                  extra_refs += f"\n\n--- FILE: {path} ---\n" + open(path, encoding="utf-8").read()[:6000]
+          prompt = f"""You are an Instagram Reel Producer following these official skills:
+          === ig-reel SKILL ===
+          {reel_skill[:6000]}
+          === ig-caption SKILL ===
+          {caption_skill[:3500]}
+          === ig-plan SKILL ===
+          {plan_skill[:2500]}
+          === voice.md ===
+          {voice_md[:1500]}
 
-          prompt = (
-              f"Follow this exact Instagram Agent Skill ({skill}) and its voice guidelines.\n\n"
-              f"=== SKILL.md ===\n{skill_md}\n\n"
-              f"=== voice.md ===\n{voice_md}\n"
-              f"{extra_refs}\n\n"
-              f"=== USER TASK ===\n"
-              f"Topic: {topic}\n"
-              f"Write the complete, ready-to-post output in natural Hinglish for Instagram."
-          )
+          TODAY (IST): {today_str}
+          TOPIC / RESEARCH: {topic_context}
+
+          Return ONLY valid JSON (no markdown code fences) with this exact structure:
+          {{
+            "topic": "Chosen viral topic",
+            "hook_score": "e.g. 92 STRONG",
+            "best_upload_time_ist": "Best IST time slot today + short 1-line reason (e.g. 7:30 PM IST - college & office crowd active)",
+            "audio_suggestion": "What type of Instagram trending audio to add at 5-10% volume under voiceover",
+            "beats": [
+              {{
+                "spoken": "Natural Hinglish spoken line (1-2 short punchy sentences)",
+                "on_screen": "Short 3-6 word bold text for video",
+                "image_prompt": "Vertical 9:16 dark moody cinematic illustration, no text, related to this beat"
+              }}
+            ],
+            "caption": "Ready-to-post Instagram caption in natural Hinglish with strong hook before ...more, CTA, and max 5 niche hashtags at the end"
+          }}
+          Create 5 to 6 beats total (around 30-45 seconds total).
+          """
 
           url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={api_key}"
           body = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
           req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+          data = json.loads(urllib.request.urlopen(req, timeout=90).read().decode("utf-8"))
+          raw_text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+          raw_text = re.sub(r"^```(?:json)?|```$", "", raw_text, flags=re.MULTILINE).strip()
+          reel = json.loads(raw_text)
 
-          with urllib.request.urlopen(req, timeout=90) as resp:
-              data = json.loads(resp.read().decode("utf-8"))
+          # Save markdown summary
+          summary_md = (
+              f"# {reel['topic']}\n"
+              f"**Hook:** {reel.get('hook_score','')}\n"
+              f"**Best Upload Time:** {reel.get('best_upload_time_ist','')}\n"
+              f"**Audio Tip:** {reel.get('audio_suggestion','')}\n\n"
+              f"## Caption & Hashtags\n{reel['caption']}\n"
+          )
+          open("outputs/latest_output.md", "w", encoding="utf-8").write(summary_md)
+          open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8").write(summary_md)
 
-          text = data["candidates"][0]["content"]["parts"][0]["text"]
-          with open("outputs/latest_output.md", "w", encoding="utf-8") as f:
-              f.write(text)
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as s:
-              s.write(text)
-          print("Skill output generated successfully!")
+          # 3. Generate voiceover + visuals + render each beat (9:16 1080x1920)
+          async def make_tts(text, out_mp3):
+              comm = edge_tts.Communicate(text, "hi-IN-MadhurNeural", rate="+8%")
+              await comm.save(out_mp3)
+
+          font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 58)
+          clip_paths = []
+
+          for i, beat in enumerate(reel["beats"]):
+              mp3_path = f"/tmp/reel_work/beat_{i}.mp3"
+              raw_img = f"/tmp/reel_work/raw_{i}.jpg"
+              frame_img = f"/tmp/reel_work/frame_{i}.png"
+              clip_mp4 = f"/tmp/reel_work/clip_{i}.mp4"
+
+              asyncio.run(make_tts(beat["spoken"], mp3_path))
+
+              img = None
+              try:
+                  q = urllib.parse.quote(beat["image_prompt"])
+                  img_url = f"https://image.pollinations.ai/prompt/{q}?width=1080&height=1920&nologo=true"
+                  img_req = urllib.request.Request(img_url, headers={"User-Agent": "Mozilla/5.0"})
+                  with urllib.request.urlopen(img_req, timeout=35) as r:
+                      open(raw_img, "wb").write(r.read())
+                  img = Image.open(raw_img).convert("RGB").resize((1080, 1920))
+              except Exception:
+                  img = Image.new("RGB", (1080, 1920), (18, 22, 34))
+
+              draw = ImageDraw.Draw(img, "RGBA")
+              lines = textwrap.wrap(beat["on_screen"], width=20)
+              box_h = len(lines) * 76 + 60
+              y0 = 1220
+              draw.rounded_rectangle([(70, y0), (1010, y0 + box_h)], radius=28, fill=(0, 0, 0, 185))
+              y_txt = y0 + 30
+              for line in lines:
+                  bbox = draw.textbbox((0, 0), line, font=font)
+                  w = bbox[2] - bbox[0]
+                  draw.text(((1080 - w) / 2, y_txt), line, font=font, fill=(255, 255, 255, 255))
+                  y_txt += 76
+              img.save(frame_img)
+
+              subprocess.run([
+                  "ffmpeg", "-y", "-loop", "1", "-i", frame_img, "-i", mp3_path,
+                  "-c:v", "libx264", "-tune", "stillimage", "-pix_fmt", "yuv420p",
+                  "-c:a", "aac", "-b:a", "192k", "-shortest", clip_mp4
+              ], check=True)
+              clip_paths.append(clip_mp4)
+
+          concat_txt = "/tmp/reel_work/concat.txt"
+          with open(concat_txt, "w") as cf:
+              for cp in clip_paths:
+                  cf.write(f"file '{cp}'\n")
+
+          final_mp4 = "outputs/latest_reel.mp4"
+          subprocess.run([
+              "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt,
+              "-c", "copy", final_mp4
+          ], check=True)
+
+          # 4. Send video + full daily plan to Telegram Bot
+          if tg_token and tg_chat:
+              subprocess.run([
+                  "curl", "-sS", "-F", f"chat_id={tg_chat}",
+                  "-F", f"video=@{final_mp4}",
+                  "-F", f"caption=🎬 {reel['topic']} ({reel.get('hook_score','')})",
+                  f"https://api.telegram.org/bot{tg_token}/sendVideo"
+              ], check=True)
+
+              plan_msg = (
+                  f"⏰ Best Upload Time: {reel.get('best_upload_time_ist', '7:30 PM IST')}\n"
+                  f"🎵 Trending Audio Tip: {reel.get('audio_suggestion', 'Low-volume trending beat (5-8%)')}\n\n"
+                  f"📋 Copy-Ready Caption & Hashtags:\n\n"
+                  f"{reel['caption']}"
+              )
+              subprocess.run([
+                  "curl", "-sS", "-X", "POST",
+                  f"https://api.telegram.org/bot{tg_token}/sendMessage",
+                  "-d", f"chat_id={tg_chat}",
+                  "--data-urlencode", f"text={plan_msg}"
+              ], check=True)
+              print("Video & daily plan sent to Telegram!")
+          else:
+              print("Telegram secrets missing; skipped Telegram send.")
           EOF
 
       - name: Save Output in Repo
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add outputs/latest_output.md
-          git commit -m "Auto update Instagram skill output" || echo "No changes"
+          git add outputs/latest_output.md outputs/latest_reel.mp4
+          git commit -m "Auto generated Instagram Reel & Caption" || echo "No changes"
           git push
           
