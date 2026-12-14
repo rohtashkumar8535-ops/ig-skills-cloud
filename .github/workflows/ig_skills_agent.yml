@@ -43,14 +43,14 @@ jobs:
           curl -sL https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js -o /tmp/reel_work/three.min.js
 
       - name: Research, Script, Studio 3D Render & Send to Telegram
+        shell: python
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TOPIC_INPUT: ${{ github.event.inputs.topic || 'auto' }}
         run: |
-          python3 - << 'EOF'
-          import os, re, json, wave, math, asyncio, subprocess, urllib.request
+          import os, re, json, wave, asyncio, subprocess, urllib.request
           import xml.etree.ElementTree as ET
           from datetime import datetime, timezone, timedelta
           import numpy as np
@@ -175,13 +175,11 @@ jobs:
               n_frames = max(1, int(round(dur * FPS)))
               samples_per_frame = max(1, len(pcm) // n_frames)
 
-              # Fallback word timing if WordBoundary didn't fire
               if not words:
                   raw_words = beat["spoken"].split()
                   step = dur / max(1, len(raw_words))
                   words = [{"text": w, "start": j * step, "end": (j + 1) * step} for j, w in enumerate(raw_words)]
 
-              # Group words into punchy 3-word chunks
               chunks = [words[j:j+3] for j in range(0, len(words), 3)]
               beat_transitions.append(cur_time)
 
@@ -190,7 +188,6 @@ jobs:
                   chunk_pcm = pcm[f_idx * samples_per_frame : (f_idx + 1) * samples_per_frame]
                   amp = float(np.sqrt(np.mean(chunk_pcm ** 2)) * 4.8) if len(chunk_pcm) > 0 else 0.0
 
-                  # Find active 3-word chunk & active word index
                   active_words = [w["text"] for w in (chunks[-1] if chunks else [])]
                   active_idx = len(active_words) - 1
                   for grp in chunks:
@@ -216,7 +213,6 @@ jobs:
               cur_time += dur
               audio_clips.append(mp3_p)
 
-          # Merge voiceover
           concat_aud = "/tmp/reel_work/aud.txt"
           with open(concat_aud, "w") as af:
               for ap in audio_clips:
@@ -225,20 +221,16 @@ jobs:
           subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_aud, "-c", "copy", voice_mp3],
                          check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-          # 4. Synthesize Pro Dark-Trap Beat + Whoosh SFX in Python (44.1kHz stereo)
+          # 4. Synthesize Pro Dark-Trap Beat + Whoosh SFX
           SR_BGM = 44100
           total_samples = int((cur_time + 0.5) * SR_BGM)
           t_arr = np.linspace(0, cur_time + 0.5, total_samples, endpoint=False)
-
-          # Punchy 120 BPM sub-bass kick + dark synth pulse
-          beat_sec = 0.5
-          phase = np.mod(t_arr, beat_sec)
+          phase = np.mod(t_arr, 0.5)
           kick = np.sin(2 * np.pi * (55 + 90 * np.exp(-phase * 28)) * phase) * np.exp(-phase * 9.0) * 0.45
-          hihat = (np.random.uniform(-1, 1, total_samples)) * np.exp(-np.mod(t_arr, 0.25) * 45.0) * 0.08
+          hihat = np.random.uniform(-1, 1, total_samples) * np.exp(-np.mod(t_arr, 0.25) * 45.0) * 0.08
           pad = (np.sin(2 * np.pi * 110 * t_arr) + 0.5 * np.sin(2 * np.pi * 165 * t_arr)) * 0.07
           bgm = kick + hihat + pad
 
-          # Add whoosh SFX at each beat cut
           for bt in beat_transitions:
               idx0 = int(bt * SR_BGM)
               w_len = int(0.32 * SR_BGM)
@@ -265,45 +257,52 @@ jobs:
 
           # 5. Build High-Craft Three.js 3D Cartoon Studio HTML
           three_js = open("/tmp/reel_work/three.min.js", encoding="utf-8").read()
-          html_code = f"""<!DOCTYPE html>
+          html_template = """<!DOCTYPE html>
           <html><head><meta charset="utf-8">
           <style>
-            * {{ margin:0; padding:0; box-sizing:border-box; }}
-            body {{ width:720px; height:1280px; overflow:hidden; background:#050711; font-family: 'Segoe UI', system-ui, sans-serif; }}
-            canvas {{ display:block; width:720px; height:1280px; }}
-            #vignette {{
+            * { margin:0; padding:0; box-sizing:border-box; }
+            body { width:720px; height:1280px; overflow:hidden; background:#050711; font-family: 'Segoe UI', system-ui, sans-serif; }
+            canvas { display:block; width:720px; height:1280px; }
+            #vignette {
               position:absolute; inset:0; pointer-events:none;
-              background: radial-gradient(circle at center, transparent 48%, rgba(0,0,0,0.72) 100%);
-            }}
-            #caption-wrap {{
-              position:absolute; bottom:185px; left:36px; right:36px;
+              background: radial-gradient(circle at center, transparent 46%, rgba(0,0,0,0.75) 100%);
+            }
+            #progress-track {
+              position:absolute; top:28px; left:36px; right:36px; height:6px;
+              background:rgba(255,255,255,0.18); border-radius:999px; overflow:hidden;
+            }
+            #progress-fill { height:100%; width:0%; background:#00f2fe; border-radius:999px; }
+            #caption-wrap {
+              position:absolute; bottom:185px; left:32px; right:32px;
               display:flex; flex-wrap:wrap; justify-content:center; gap:12px;
               pointer-events:none;
-            }}
-            .word {{
+            }
+            .word {
               font-size:48px; font-weight:900; text-transform:uppercase;
-              color:#ffffff; padding:4px 10px; border-radius:12px;
-              text-shadow: 0 5px 0 #000, 0 10px 25px rgba(0,0,0,0.9);
-              transition: transform 0.08s ease;
-            }}
-            .word.active {{
-              color:#050711; transform: scale(1.16) rotate(-1.5deg);
-              text-shadow:none; box-shadow: 0 8px 28px rgba(0,242,254,0.55);
-            }}
-            #top-bar {{
-              position:absolute; top:64px; left:36px; right:36px;
+              color:#ffffff; padding:4px 12px; border-radius:14px;
+              -webkit-text-stroke: 2.2px #000000;
+              text-shadow: 0 6px 0 #000, 0 12px 26px rgba(0,0,0,0.95);
+            }
+            .word.active {
+              color:#050711; -webkit-text-stroke: 0px;
+              transform: scale(1.18) rotate(-1.5deg);
+              text-shadow:none; box-shadow: 0 8px 28px rgba(0,242,254,0.65);
+            }
+            #top-bar {
+              position:absolute; top:56px; left:36px; right:36px;
               display:flex; justify-content:space-between; align-items:center;
-            }}
-            .pill {{
-              background:rgba(15,23,42,0.75); border:1.5px solid rgba(255,255,255,0.22);
+            }
+            .pill {
+              background:rgba(15,23,42,0.78); border:1.5px solid rgba(255,255,255,0.25);
               color:#fff; font-size:18px; font-weight:800; padding:8px 18px;
               border-radius:999px; letter-spacing:1px;
-            }}
+            }
           </style>
-          <script>{three_js}</script>
+          <script>__THREE_JS__</script>
           </head><body>
           <div id="vignette"></div>
-          <div id="top-bar"><div class="pill" id="topic-pill">AI 3D STUDIO</div><div class="pill" id="mood-pill">PRO</div></div>
+          <div id="progress-track"><div id="progress-fill"></div></div>
+          <div id="top-bar"><div class="pill">AI 3D STUDIO</div><div class="pill" id="mood-pill">PRO</div></div>
           <div id="caption-wrap"></div>
           <script>
             const scene = new THREE.Scene();
@@ -311,56 +310,57 @@ jobs:
             scene.fog = new THREE.FogExp2(0x060814, 0.042);
 
             const camera = new THREE.PerspectiveCamera(46, 720/1280, 0.1, 100);
-            const renderer = new THREE.WebGLRenderer({{ antialias: true }});
+            const renderer = new THREE.WebGLRenderer({ antialias: true });
             renderer.setSize(720, 1280);
             renderer.toneMapping = THREE.ACESFilmicToneMapping;
-            renderer.toneMappingExposure = 1.25;
+            renderer.toneMappingExposure = 1.3;
             document.body.appendChild(renderer.domElement);
 
-            // Studio 3-Point + Rim Lighting
-            scene.add(new THREE.HemisphereLight(0xdbeafe, 0x0f172a, 1.2));
-            const keyLight = new THREE.DirectionalLight(0xffffff, 2.2);
+            scene.add(new THREE.HemisphereLight(0xdbeafe, 0x0f172a, 1.25));
+            const keyLight = new THREE.DirectionalLight(0xffffff, 2.3);
             keyLight.position.set(3.5, 6, 5);
             scene.add(keyLight);
-            const rimLight = new THREE.PointLight(0x00f2fe, 4.5, 18);
+            const rimLight = new THREE.PointLight(0x00f2fe, 5.0, 20);
             rimLight.position.set(-3, 2.5, -2.2);
             scene.add(rimLight);
-            const fillLight = new THREE.PointLight(0xff2a85, 2.5, 14);
+            const fillLight = new THREE.PointLight(0xff2a85, 2.6, 14);
             fillLight.position.set(3.5, 1.0, 2.5);
             scene.add(fillLight);
 
-            // Glossy Studio Pedestal + Neon Halo Rings
             const floor = new THREE.Mesh(
-              new THREE.CylinderGeometry(3.2, 3.5, 0.3, 48),
-              new THREE.MeshStandardMaterial({{ color: 0x0f172a, metalness: 0.7, roughness: 0.2 }})
+              new THREE.CylinderGeometry(3.3, 3.6, 0.3, 48),
+              new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.75, roughness: 0.18 })
             );
             floor.position.y = -1.55;
             scene.add(floor);
 
-            const ringMat = new THREE.MeshStandardMaterial({{ color: 0x00f2fe, emissive: 0x00f2fe, emissiveIntensity: 1.4 }});
-            const halo1 = new THREE.Mesh(new THREE.TorusGeometry(2.3, 0.04, 16, 64), ringMat);
+            const ringMat = new THREE.MeshStandardMaterial({ color: 0x00f2fe, emissive: 0x00f2fe, emissiveIntensity: 1.5 });
+            const halo1 = new THREE.Mesh(new THREE.TorusGeometry(2.35, 0.045, 16, 64), ringMat);
             halo1.rotation.x = Math.PI / 2;
             halo1.position.y = -1.38;
             scene.add(halo1);
 
-            const bgRing = new THREE.Mesh(new THREE.TorusGeometry(2.6, 0.05, 16, 64), ringMat);
-            bgRing.position.set(0, 0.6, -2.6);
+            const bgRing = new THREE.Mesh(new THREE.TorusGeometry(2.7, 0.06, 16, 64), ringMat);
+            bgRing.position.set(0, 0.55, -2.6);
             scene.add(bgRing);
 
-            // Expressive 3D Cartoon Character
+            const bgRing2 = new THREE.Mesh(new THREE.TorusGeometry(2.1, 0.035, 16, 64), ringMat);
+            bgRing2.position.set(0, 0.55, -2.3);
+            scene.add(bgRing2);
+
             const charGroup = new THREE.Group();
             scene.add(charGroup);
 
-            const suitMat = new THREE.MeshStandardMaterial({{ color: 0x1e293b, roughness: 0.25, metalness: 0.45 }});
-            const accentMat = new THREE.MeshStandardMaterial({{ color: 0x00f2fe, emissive: 0x00c8ff, emissiveIntensity: 0.85, roughness: 0.15 }});
-            const shellMat = new THREE.MeshStandardMaterial({{ color: 0xf8fafc, roughness: 0.22, metalness: 0.15 }});
-            const darkMat = new THREE.MeshStandardMaterial({{ color: 0x020617, roughness: 0.08 }});
+            const suitMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.25, metalness: 0.45 });
+            const accentMat = new THREE.MeshStandardMaterial({ color: 0x00f2fe, emissive: 0x00c8ff, emissiveIntensity: 0.9, roughness: 0.15 });
+            const shellMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.2, metalness: 0.15 });
+            const darkMat = new THREE.MeshStandardMaterial({ color: 0x020617, roughness: 0.08 });
 
             const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.55, 0.7, 12, 32), suitMat);
             torso.position.y = -0.35;
             charGroup.add(torso);
 
-            const chestCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 0), accentMat);
+            const chestCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), accentMat);
             chestCore.position.set(0, -0.2, 0.56);
             charGroup.add(chestCore);
 
@@ -372,7 +372,6 @@ jobs:
             head.scale.set(1.06, 0.94, 0.96);
             headGroup.add(head);
 
-            // Headphones / Ear Pods
             const earGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.16, 24);
             const leftEar = new THREE.Mesh(earGeo, accentMat);
             leftEar.rotation.z = Math.PI / 2; leftEar.position.set(-0.82, 0.05, 0);
@@ -390,7 +389,6 @@ jobs:
             rightEye.position.set(0.24, 0.1, 0.75);
             headGroup.add(leftEye, rightEye);
 
-            // Expressive Eyebrows
             const browGeo = new THREE.BoxGeometry(0.24, 0.05, 0.06);
             const leftBrow = new THREE.Mesh(browGeo, accentMat);
             leftBrow.position.set(-0.24, 0.27, 0.77);
@@ -409,6 +407,7 @@ jobs:
             rightArm.position.set(0.88, -0.22, 0.1);
             charGroup.add(leftArm, rightArm);
 
-            // Dynamic 3D Props (Rocket, Coins, Laptop, Brain, Phone)
-            const props = {{}};
-            const goldMat = n
+            const props = {};
+            const goldMat = new THREE.MeshStandardMaterial({ color: 0xffd166, metalness: 0.85, roughness: 0.15 });
+
+            const rocket = new THR
