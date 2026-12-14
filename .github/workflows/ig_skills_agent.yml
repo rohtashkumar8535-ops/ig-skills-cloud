@@ -145,7 +145,7 @@ jobs:
           with wave.open("/tmp/rw/bgm.wav", "wb") as wf:
               wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(SR)
               wf.writeframes((np.clip(bgm*0.35, -0.95, 0.95)*32767).astype(np.int16).tobytes())
-          subprocess.run(["ffmpeg", "-y", "-i", "/tmp/rw/voice.mp3", "-i", "/tmp/rw/bgm.wav", "-filter_complex", "[0:a]volume=1.35[v];[1:a]volume=0.32[b];[v][b]amix=inputs=2:duration=first,loudnorm=I=-14:TP=-1.5:LRA=11[o]", "-map", "[o]", "-c:a", "aac", "-b:a", "192k", "/tmp/rw/mix.mp3"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+          subprocess.run(["ffmpeg", "-y", "-i", "/tmp/rw/voice.mp3", "-i", "/tmp/rw/bgm.wav", "-filter_complex", "[0:a]volume=1.35[v];[1:a]volume=0.32[b];[v][b]amix=inputs=2:duration=first,loudnorm=I=-14:TP=-1.5:LRA=11[o]", "-map", "[o]", "-c:a", "aac", "-b:a", "192k", "/tmp/rw/mix.m4a"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
           three_js = open("/tmp/rw/three.min.js", encoding="utf-8").read()
           html = (
@@ -210,7 +210,7 @@ jobs:
               br.close()
 
           final_mp4 = "outputs/latest_reel.mp4"
-          subprocess.run(["ffmpeg", "-y", "-framerate", str(FPS), "-i", "/tmp/rw/frames/f_%05d.jpg", "-i", "/tmp/rw/mix.mp3", "-vf", "scale=1080:1920:flags=lanczos,eq=contrast=1.08:saturation=1.18", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", final_mp4], check=True)
+          subprocess.run(["ffmpeg", "-y", "-framerate", str(FPS), "-i", "/tmp/rw/frames/f_%05d.jpg", "-i", "/tmp/rw/mix.m4a", "-vf", "scale=1080:1920:flags=lanczos,eq=contrast=1.08:saturation=1.18", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", final_mp4], check=True)
 
           if tg_tok and tg_id:
               subprocess.run(["curl", "-sS", "-F", f"chat_id={tg_id}", "-F", f"video=@{final_mp4}", "-F", f"caption=🎬 {reel['topic']} ({reel.get('hook_score','')})", f"https://api.telegram.org/bot{tg_tok}/sendVideo"], check=True)
@@ -223,4 +223,3 @@ jobs:
           git add outputs/latest_output.md outputs/latest_reel.mp4
           git commit -m "Auto generated Studio 3D Reel" || echo "No changes"
           git push
-          
