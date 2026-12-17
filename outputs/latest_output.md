@@ -1,10 +1,12 @@
-# भुवनेश्वर कुमार
+# Yashasvi Jaiswal IPL price vs early struggles
 **Hook:** 94 STRONG
-**Time:** 18:30 IST
-**Audio:** Trending Indian Tech / Hype phonk beat
+**Time:** 19:30 IST
+**Audio:** Trending upbeat trap beat / fast-paced motivational lofi
 
-Bhuvi ki swing aur tech ke fundamentals ka asli sach.
+Yashasvi Jaiswal ka ye safar sabke liye ek lesson hai. 🏏
 
-Raw speed sab dikhate hain, par discipline kaun rakhta hai? Comment 'SYSTEM' below.
+Paani puri bechne se lekar croreon ke contract tak, success shortcut nahi maangti. 
 
-#BhuveshwarKumar #IndianCricket #TechLife #CreatorEconomy #DesiTech
+Save this if you are grinding in silence.
+
+#yashasvijaiswal #ipl #motivation #cricketindia #hustle
