@@ -1,10 +1,10 @@
-# jasprit bumrah
+# मुशीर खान
 **Hook:** 94 STRONG
 **Time:** 18:30 IST
-**Audio:** Trending IPL Bass Boosted Entrance Beat
+**Audio:** Trending upbeat trap/lo-fi beat
 
-Jasprit Bumrah ka pressure handling sirf cricket tak सीमित nahi hai. Tech ho ya career, game wahi jeetega jo last over me bhi calm rahega. 
+Musheer Khan ki yeh comeback story sabko sunni chahiye. 22 ki umar mein jo attitude dikhaya hai, woh har hustler ke liye lesson hai.
 
-Comment 'BUMRAH' for the full strategy breakdown.
+Comment 'GRIND' agar next level jaana hai.
 
-#JaspritBumrah #IndianCricket #TechLife #SideHustle #Mindset
+#MusheerKhan #CricketIndia #HustleCulture #MindsetShift #YouthMotivation
