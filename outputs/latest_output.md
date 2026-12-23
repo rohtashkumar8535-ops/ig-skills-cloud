@@ -1,10 +1,14 @@
-# मुशीर खान
+# mohammed shami
 **Hook:** 94 STRONG
-**Time:** 18:30 IST
-**Audio:** Trending upbeat trap/lo-fi beat
+**Time:** 7:00 PM
+**Audio:** Trending upbeat hype beat / stadium echo
 
-Musheer Khan ki yeh comeback story sabko sunni chahiye. 22 ki umar mein jo attitude dikhaya hai, woh har hustler ke liye lesson hai.
+Comeback aisa karo ki sab dekhte reh jayein. 🔥
 
-Comment 'GRIND' agar next level jaana hai.
+Mohammed Shami ki journey se ye 3 rules apne career ya grind me apply karo aur dekho kaise game palat ta hai.
 
-#MusheerKhan #CricketIndia #HustleCulture #MindsetShift #YouthMotivation
+Save this reel before you forget it.
+
+Comment 'COMEBACK' below.
+
+#MohammedShami #ComebackMindset #IndianCricket #Hustle #SuccessMindset
